@@ -6,16 +6,22 @@ from pathlib import Path
 
 
 # build url
-month = "2026-11"
-url = f"https://storage.data.gov.my/pricecatcher/pricecatcher_{month}.parquet"
+months = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
 
-# create file destination
 folder = Path("data/landing/prices")
 folder.mkdir(parents=True, exist_ok=True)
 
-file_name = f"pricecatcher_{month}.parquet"
-destination = folder / file_name
+for month in months:
+    url = f"https://storage.data.gov.my/pricecatcher/pricecatcher_{month}.parquet"
 
-urlretrieve(url, destination)
+    # create file destination
+    
 
-print(f"File saved: {destination}")
+    file_name = f"pricecatcher_{month}.parquet"
+    destination = folder / file_name
+
+   
+
+    urlretrieve(url, destination)
+
+    print(f"File saved: {destination}")
