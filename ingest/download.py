@@ -5,23 +5,55 @@ from urllib.request import urlretrieve
 from pathlib import Path 
 
 
-# build url
-months = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
 
-folder = Path("data/landing/prices")
-folder.mkdir(parents=True, exist_ok=True)
 
-for month in months:
-    url = f"https://storage.data.gov.my/pricecatcher/pricecatcher_{month}.parquet"
+def download_lookups(base_url):
 
-    # create file destination
-    
+    # create folder
+    folder = Path("data/landing/lookups")
+    folder.mkdir(parents=True, exist_ok=True)
 
-    file_name = f"pricecatcher_{month}.parquet"
-    destination = folder / file_name
+    files = ["lookup_item", "lookup_premise"]
 
-   
+    for file in files:
+        lookup_url = f"{base_url}/{file}.parquet"
 
-    urlretrieve(url, destination)
+        file_name = f"{file}.parquet"
+        destination = folder / file_name
 
-    print(f"File saved: {destination}")
+        urlretrieve(lookup_url, destination)
+
+        print(f"File saved: {destination}")
+
+
+def download_prices(base_url):
+
+    # create folder
+    folder = Path("data/landing/prices")
+    folder.mkdir(parents=True, exist_ok=True)
+
+    months = ["2026-05", "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
+
+    for month in months:
+        url = f"{base_url}/pricecatcher_{month}.parquet"
+
+        file_name = f"pricecatcher_{month}.parquet"
+        destination = folder / file_name
+
+        urlretrieve(url, destination)
+
+        print(f"File saved: {destination}")
+
+
+def main():
+
+    # build url
+    base_url = "https://storage.data.gov.my/pricecatcher"
+
+    download_lookups(base_url)
+    download_prices(base_url)
+
+
+
+if __name__ == "__main__":
+    main()
