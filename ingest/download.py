@@ -1,11 +1,8 @@
-# to download data 
+# to download data from data.gov 
 
 # import dependencies
 from urllib.request import urlretrieve
 from pathlib import Path 
-
-
-
 
 def download_lookups(base_url):
 
@@ -40,11 +37,14 @@ def download_prices(base_url):
         file_name = f"pricecatcher_{month}.parquet"
         destination = folder / file_name
 
-        urlretrieve(url, destination)
+        if destination.exists() and month != months[-1]:
+            print(f"{file_name} existed. skip")
+        else:
+            urlretrieve(url, destination)
+            print(f"File saved: {destination}")
+            
 
-        print(f"File saved: {destination}")
-
-
+    
 def main():
 
     # build url
