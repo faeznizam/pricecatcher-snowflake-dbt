@@ -1,4 +1,5 @@
-# to download data from data.gov 
+# to download data source
+
 
 # import dependencies
 from urllib.request import urlretrieve
@@ -51,16 +52,19 @@ def download_to_temporary_before_rename(url, folder,  file_name):
     final_destination = folder / file_name
 
     urlretrieve(url, temp_destination)  
+
+    # check if the file is truly parquet file.
+    data = temp_destination.read_bytes()
+    if data[:4] != b"PAR1" or data[-4:] != b"PAR1":
+        temp_destination.unlink()
+        raise ValueError(f"Not a valid Parquet file: {url}")
+
     temp_destination.replace(final_destination)
 
     return final_destination
     
 
 
-
-            
-
-    
 def main():
 
     # build url
@@ -68,7 +72,6 @@ def main():
 
     download_lookups(base_url)
     download_prices(base_url)
-
 
 
 if __name__ == "__main__":
