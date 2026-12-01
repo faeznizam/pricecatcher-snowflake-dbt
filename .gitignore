@@ -1,0 +1,19 @@
+# these items will not sync to repo
+
+# data folder
+data/
+
+# python cache folder
+__pycache__/
+
+# virtual environment folder
+.venv/
+
+# parquet files
+*.parquet
+
+# private key
+*.p8
+
+# .env file
+.env
