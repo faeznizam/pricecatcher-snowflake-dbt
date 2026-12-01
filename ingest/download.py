@@ -16,11 +16,10 @@ def download_lookups(base_url):
         lookup_url = f"{base_url}/{file}.parquet"
 
         file_name = f"{file}.parquet"
-        destination = folder / file_name
 
-        urlretrieve(lookup_url, destination)
-
-        print(f"File saved: {destination}")
+        saved = download_to_temporary_before_rename(lookup_url, folder, file_name)
+        
+        print(f"File saved: {saved}")
 
 
 def download_prices(base_url):
@@ -40,8 +39,25 @@ def download_prices(base_url):
         if destination.exists() and month != months[-1]:
             print(f"{file_name} existed. skip")
         else:
-            urlretrieve(url, destination)
-            print(f"File saved: {destination}")
+            saved = download_to_temporary_before_rename(url, folder, file_name)
+            print(f"File saved: {saved}")
+
+
+def download_to_temporary_before_rename(url, folder,  file_name):
+    
+    temp_file_name = f"{file_name}.part"
+
+    temp_destination = folder / temp_file_name
+    final_destination = folder / file_name
+
+    urlretrieve(url, temp_destination)  
+    temp_destination.replace(final_destination)
+
+    return final_destination
+    
+
+
+
             
 
     
