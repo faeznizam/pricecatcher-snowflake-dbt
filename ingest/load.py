@@ -1,0 +1,50 @@
+"""
+1.load.py: load landing files (data/landing) into Snowflake RAW.
+2.Flow: laptop files -> PUT to stage @LANDING -> COPY INTO RAW tables
+3.Login: service user PRICECATCHER_V2_SVC with RSA key pair (no password).
+4.Settings live in .env (never committed). Private key snowflake_key.p8 (never committed).
+5.Run from project root: python -m ingest.load
+"""
+
+from dotenv import load_dotenv     # reads the .env file
+import os                          # os.environ = Python's dictionary of settings
+import snowflake.connector         # official Snowflake driver for Python
+
+# copy every line of .env into os.environ, e.g. os.environ["SNOWFLAKE_USER"] -> "PRICECATCHER_V2_SVC"
+load_dotenv()
+
+
+def get_connection():
+    """Log in to Snowflake and return an open connection."""
+    
+    return snowflake.connector.connect(
+        account=os.environ["SNOWFLAKE_ACCOUNT"],                    
+        user=os.environ["SNOWFLAKE_USER"],                          
+        private_key_file=os.environ["SNOWFLAKE_PRIVATE_KEY_FILE"],  
+        role=os.environ["SNOWFLAKE_ROLE"],                          
+        warehouse=os.environ["SNOWFLAKE_WAREHOUSE"],                
+        database=os.environ["SNOWFLAKE_DATABASE"],
+        schema=os.environ["SNOWFLAKE_SCHEMA"],                      
+        enable_server_session_keep_alive_auto_detection=False,      # fully log out on close (silences FutureWarning)
+    )
+
+
+def main():
+
+    conn = get_connection()   # open the session (log in)
+    cur = conn.cursor()       # cursor = sends SQL to Snowflake and holds the results
+
+    # smoke test: confirm we are the right user, role, database, schema
+    cur.execute(
+        "SELECT CURRENT_USER(), CURRENT_ROLE(), CURRENT_DATABASE(), CURRENT_SCHEMA()"
+    )
+    
+    # fetchone() = next row as a tuple; fetchall() = all rows as a list of tuples
+    print(cur.fetchone())
+
+    conn.close()              # log out so the session does not stay open
+
+
+
+if __name__ == "__main__":
+    main()
