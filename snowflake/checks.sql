@@ -1,0 +1,24 @@
+/* PURPOSE: verify setup.sql worked. Read-only, safe to run anytime.
+   Run with Run All, or ▶ one statement at a time. */
+
+USE ROLE ACCOUNTADMIN;
+
+-- 1. warehouse exists, XSMALL, suspended, monitor attached (RESOURCE_MONITOR column)
+SHOW WAREHOUSES LIKE 'PRICECATCHER_V2_WH';
+
+-- 2. monitor exists with 10 credit quota
+SHOW RESOURCE MONITORS LIKE 'PRICECATCHER_V2_MONITOR';
+
+-- 3. RAW schema exists
+SHOW SCHEMAS IN DATABASE PRICECATCHER_V2;
+
+-- 4. loader role has its 7 grants
+SHOW GRANTS TO ROLE PRICECATCHER_V2_LOADER;
+
+-- 5. service user has the role, and RSA_PUBLIC_KEY_FP is filled in
+SHOW GRANTS TO USER PRICECATCHER_V2_SVC;
+DESC USER PRICECATCHER_V2_SVC;
+
+-- 6. stage and file format exist in RAW
+SHOW STAGES IN SCHEMA PRICECATCHER_V2.RAW;
+SHOW FILE FORMATS IN SCHEMA PRICECATCHER_V2.RAW;
