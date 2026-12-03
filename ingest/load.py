@@ -37,6 +37,34 @@ def put_file(cur, local_path, stage_folder):
     cur.execute(f"PUT 'file://{full_path}' @LANDING/{stage_folder}/ AUTO_COMPRESS=FALSE OVERWRITE=TRUE")
     print(cur.fetchall())
 
+def copy_price(cur, file_name):
+    # load one stage prices file into RAW.PRICES
+
+    query = f"""
+        COPY INTO PRICES (
+            DATE,
+            PREMISE_CODE,
+            ITEM_CODE,
+            PRICE,
+            SOURCE_FILE)
+        
+        FROM (
+            SELECT
+                $1:date::DATE,
+                $1:premise_code::NUMBER,
+                $1:item_code::NUMBER,
+                $1:price::FLOAT,
+                METADATA$FILENAME
+
+            FROM @LANDING/prices/
+        )
+        FILES = ('{file_name}')
+        FILE_FORMAT = (FORMAT_NAME = 'PARQUET_FORMAT')
+        ON_ERROR = ABORT_STATEMENT
+    """
+    cur.execute(query)
+    print(cur.fetchall())
+
 
 def main():
 
@@ -51,6 +79,8 @@ def main():
     print(cur.fetchone())
 
     put_file(cur, Path("data/landing/prices/pricecatcher_2026-11.parquet"), "prices")
+
+    copy_price(cur,'pricecatcher_2026-11.parquet')
 
     conn.close()              # log out so the session does not stay open
 
