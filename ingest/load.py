@@ -87,6 +87,93 @@ def load_all_prices(cur):
         put_file(cur, local_path, "prices")
         reload_price_file(cur, local_path.name)
 
+def copy_lookup_item(cur):
+    # load item lookup from the stage into RAW.lookup_item
+
+    query = """
+        COPY INTO LOOKUP_ITEM (
+            ITEM_CODE, 
+            ITEM, 
+            UNIT, 
+            ITEM_GROUP, 
+            ITEM_CATEGORY, 
+            SOURCE_FILE
+            )
+
+        FROM (
+            SELECT
+                $1:item_code::NUMBER,
+                $1:item::VARCHAR,
+                $1:unit::VARCHAR,
+                $1:item_group::VARCHAR,
+                $1:item_category::VARCHAR,
+                METADATA$FILENAME
+            FROM @LANDING/lookups/
+        )
+
+        FILES = ('lookup_item.parquet')
+        FILE_FORMAT = (FORMAT_NAME = 'PARQUET_FORMAT')
+        ON_ERROR = ABORT_STATEMENT
+        FORCE = TRUE
+
+    """
+    cur.execute(query)
+    print(cur.fetchall())
+
+
+def copy_lookup_premise(cur):
+    # load premise lookup from the stage into RAW.LOOKUP_PREMISE
+
+    query = """
+        COPY INTO LOOKUP_PREMISE (
+            PREMISE_CODE,
+            PREMISE,
+            ADDRESS,
+            PREMISE_TYPE,
+            STATE,
+            DISTRICT,
+            SOURCE_FILE
+            )
+
+        FROM (
+            SELECT
+                $1:premise_code::NUMBER,
+                $1:premise::VARCHAR,
+                $1:address::VARCHAR,
+                $1:premise_type::VARCHAR,
+                $1:state::VARCHAR,
+                $1:district::VARCHAR,
+                METADATA$FILENAME
+            FROM @LANDING/lookups/
+        )
+
+        FILES = ('lookup_premise.parquet')
+        FILE_FORMAT = (FORMAT_NAME = 'PARQUET_FORMAT')
+        ON_ERROR = ABORT_STATEMENT
+        FORCE = TRUE
+    """
+    cur.execute(query)
+    print(cur.fetchall())
+
+def reload_lookups(cur):
+    # replace both lookup tables in one transaction
+
+    # upload both table to stage
+    put_file(cur, Path("data/landing/lookups/lookup_item.parquet"), "lookups")
+    put_file(cur, Path("data/landing/lookups/lookup_premise.parquet"), "lookups")
+
+    # replace both table. 
+    try:
+        cur.execute("BEGIN")
+        cur.execute("DELETE FROM LOOKUP_ITEM")
+        copy_lookup_item(cur)
+        
+        cur.execute("DELETE FROM LOOKUP_PREMISE")
+        copy_lookup_premise(cur)
+        cur.execute("COMMIT")
+    except Exception:
+        cur.execute("ROLLBACK")
+        raise
 
 
 def main():
@@ -101,6 +188,7 @@ def main():
     # fetchone() = next row as a tuple; fetchall() = all rows as a list of tuples
     print(cur.fetchone())
 
+    reload_lookups(cur)
     load_all_prices(cur)
 
     conn.close()              # log out so the session does not stay open
