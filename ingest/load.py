@@ -9,6 +9,7 @@
 from dotenv import load_dotenv     # reads the .env file
 import os                          # os.environ = Python's dictionary of settings
 import snowflake.connector         # official Snowflake driver for Python
+from pathlib import Path 
 
 # copy every line of .env into os.environ, e.g. os.environ["SNOWFLAKE_USER"] -> "PRICECATCHER_V2_SVC"
 load_dotenv()
@@ -28,6 +29,14 @@ def get_connection():
         enable_server_session_keep_alive_auto_detection=False,      # fully log out on close (silences FutureWarning)
     )
 
+def put_file(cur, local_path, stage_folder):
+    # PUT upload file from laptop into snowflake stage
+    # does not load any rows into table yet
+
+    full_path = local_path.resolve()
+    cur.execute(f"PUT 'file://{full_path}' @LANDING/{stage_folder}/ AUTO_COMPRESS=FALSE OVERWRITE=TRUE")
+    print(cur.fetchall())
+
 
 def main():
 
@@ -38,9 +47,10 @@ def main():
     cur.execute(
         "SELECT CURRENT_USER(), CURRENT_ROLE(), CURRENT_DATABASE(), CURRENT_SCHEMA()"
     )
-    
     # fetchone() = next row as a tuple; fetchall() = all rows as a list of tuples
     print(cur.fetchone())
+
+    put_file(cur, Path("data/landing/prices/pricecatcher_2026-11.parquet"), "prices")
 
     conn.close()              # log out so the session does not stay open
 
