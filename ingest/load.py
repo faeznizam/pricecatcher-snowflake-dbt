@@ -61,9 +61,23 @@ def copy_price(cur, file_name):
         FILES = ('{file_name}')
         FILE_FORMAT = (FORMAT_NAME = 'PARQUET_FORMAT')
         ON_ERROR = ABORT_STATEMENT
+        FORCE = TRUE 
     """
     cur.execute(query)
     print(cur.fetchall())
+
+def reload_price_file(cur, file_name):
+    
+    try:
+        cur.execute("BEGIN")
+        cur.execute(f"DELETE FROM PRICES WHERE SOURCE_FILE = 'prices/{file_name}'")
+        print(f"deleted {cur.fetchone()[0]} rows")
+
+        copy_price(cur, file_name)
+        cur.execute("COMMIT")
+    except Exception:
+        cur.execute("ROLLBACK")
+        raise
 
 
 def main():
@@ -80,7 +94,7 @@ def main():
 
     put_file(cur, Path("data/landing/prices/pricecatcher_2026-11.parquet"), "prices")
 
-    copy_price(cur,'pricecatcher_2026-11.parquet')
+    reload_price_file(cur,'pricecatcher_2026-11.parquet')
 
     conn.close()              # log out so the session does not stay open
 
