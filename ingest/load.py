@@ -79,6 +79,15 @@ def reload_price_file(cur, file_name):
         cur.execute("ROLLBACK")
         raise
 
+def load_all_prices(cur):
+    # PUT + idempotent reload every price file
+
+    folder = Path("data/landing/prices")
+    for local_path in sorted(folder.glob("*.parquet")):
+        put_file(cur, local_path, "prices")
+        reload_price_file(cur, local_path.name)
+
+
 
 def main():
 
@@ -92,9 +101,7 @@ def main():
     # fetchone() = next row as a tuple; fetchall() = all rows as a list of tuples
     print(cur.fetchone())
 
-    put_file(cur, Path("data/landing/prices/pricecatcher_2026-11.parquet"), "prices")
-
-    reload_price_file(cur,'pricecatcher_2026-11.parquet')
+    load_all_prices(cur)
 
     conn.close()              # log out so the session does not stay open
 
