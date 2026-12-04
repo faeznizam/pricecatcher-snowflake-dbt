@@ -1,0 +1,10 @@
+version: 2
+
+sources:
+ - name: raw
+   database: PRICECATCHER_V2
+   schema: RAW
+   tables:
+     - name: prices
+     - name: lookup_item
+     - name: lookup_premise  
