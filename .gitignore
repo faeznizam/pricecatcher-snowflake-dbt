@@ -17,3 +17,6 @@ __pycache__/
 
 # .env file
 .env
+
+# dbt profiles.yml
+profiles.yml
