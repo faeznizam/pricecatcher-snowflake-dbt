@@ -1,0 +1,37 @@
+version: 2
+
+models:
+  - name: dim_items
+    columns:
+      - name: item_code
+        data_tests:
+          - unique
+          - not_null
+
+  - name: dim_premises
+    columns:
+      - name: premise_code
+        data_tests:
+          - unique
+          - not_null
+
+  - name: fact_prices
+    columns:
+      - name: item_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_items')
+                field: item_code
+              # no "severity: warn" here: orphans are mapped to -1, so this must be 100% clean
+      - name: premise_code
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_premises')
+                field: premise_code
+      - name: is_outlier
+        data_tests:
+          - not_null

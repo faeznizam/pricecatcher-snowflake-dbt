@@ -48,3 +48,31 @@ SELECT
     MIN(LOADED_AT)
 FROM PRICECATCHER_V2.RAW.PRICES
 GROUP BY SOURCE_FILE;
+
+-- Check transformer dbt
+SHOW GRANTS TO ROLE PRICECATCHER_V2_TRANSFORMER;
+
+-- check dbt stg_prices
+SELECT * FROM PRICECATCHER_V2.DBT_DEV.STG_PRICES LIMIT 10;
+SELECT COUNT(*) FROM PRICECATCHER_v2.DBT_DEV.STG_PRICES;
+
+
+
+-- test dbt stg_lookup_item and stg_lookup_premise
+SELECT * FROM PRICECATCHER_V2.DBT_DEV.STG_LOOKUP_ITEM LIMIT 10;
+SELECT * FROM PRICECATCHER_V2.DBT_DEV.STG_LOOKUP_PREMISE LIMIT 10;
+
+-- check for item name null in stg_items
+SELECT * FROM PRICECATCHER_V2.DBT_DEV.STG_ITEMS WHERE item_name IS NULL;
+
+-- check for price with item code with null name
+SELECT * FROM PRICECATCHER_V2.DBT_DEV.STG_PRICES WHERE item_code = -1;
+
+-- check outlier from fact prices
+SELECT is_outlier, COUNT(*) AS outlier_rows FROM PRICECATCHER_V2.DBT_DEV.FACT_PRICES GROUP BY is_outlier;
+
+-- get all tables
+SELECT *
+FROM PRICECATCHER_V2.DBT_DEV.FACT_PRICES as f
+JOIN PRICECATCHER_V2.DBT_DEV.DIM_ITEMS as i ON f.item_code = i.item_code
+JOIN PRICECATCHER_V2.DBT_DEV.DIM_PREMISES as p ON f.premise_code = p.premise_code;
