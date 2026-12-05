@@ -1,0 +1,51 @@
+
+
+version: 2
+
+models:
+  - name: stg_prices
+    columns:
+    - name: price_date
+      data_tests:
+      - not_null
+    - name: price
+      data_tests:
+      - not_null
+    - name: item_code
+      data_tests:
+      - not_null
+      - relationships:
+          arguments:
+            to: ref('stg_items')
+            field: item_code
+          config:
+            severity: warn
+    - name: premise_code
+      data_tests:
+      - not_null
+      - relationships:
+          arguments:
+            to: ref('stg_premises')
+            field: premise_code
+
+  - name: stg_items
+    columns:
+    - name: item_code
+      data_tests:
+      - unique
+      - not_null
+    - name: item_name
+      data_tests:
+      - not_null:
+          config:
+            where: "item_code <> -1" # this is placeholder for UNKNOWN item
+
+  - name: stg_premises
+    columns:
+    - name: premise_code
+      data_tests:
+      - unique
+      - not_null   
+    - name: premise_name
+      data_tests:
+      - not_null
