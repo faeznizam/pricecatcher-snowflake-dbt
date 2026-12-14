@@ -23,10 +23,11 @@ items AS (
 
 ), 
 
--- get median price for each item
+-- get median price and no of shops for each item per month
 get_median_price AS (
     SELECT 
         item_code,
+        COUNT(DISTINCT premise_code) as premise_count,
         DATE_TRUNC('month', price_date) as price_month,
         median(price) as median_price
 
@@ -43,11 +44,14 @@ results AS (
         COALESCE(i.item_code, -1) AS item_code,
         p.price AS price,
         mp.median_price,
+        mp.premise_count,
         CASE
-            WHEN p.price > mp.median_price * 10 THEN true
-            WHEN p.price < mp.median_price * 0.1 THEN true
+            WHEN mp.premise_count >= 5 AND p.price > mp.median_price * 10 THEN true
+            WHEN mp.premise_count >= 5 AND p.price < mp.median_price * 0.1 THEN true
             ELSE false
         END AS is_outlier
+        
+        
 
     FROM prices AS p 
     LEFT JOIN get_median_price AS mp ON p.item_code = mp.item_code AND DATE_TRUNC('month', p.price_date) = mp.price_month
