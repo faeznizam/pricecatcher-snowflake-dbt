@@ -1,8 +1,19 @@
 -- mart fact prices
 
+{{
+    config(
+        materialized = 'incremental' ,
+        unique_key = ['price_date', 'premise_code', 'source_item_code']
+    )
+}}
+
 -- query from staging
 WITH prices AS (
     SELECT * FROM {{ref('stg_prices')}}
+
+    {% if is_incremental() %}
+    WHERE price_date >= DATE_TRUNC('month', DATEADD(month, -1, (SELECT MAX(price_date) FROM {{this}})))
+    {% endif %}
 ),
 
 
@@ -16,10 +27,11 @@ items AS (
 get_median_price AS (
     SELECT 
         item_code,
+        DATE_TRUNC('month', price_date) as price_month,
         median(price) as median_price
 
     FROM prices
-    GROUP BY item_code
+    GROUP BY item_code, DATE_TRUNC('month', price_date)
 ),
 
 
@@ -38,7 +50,7 @@ results AS (
         END AS is_outlier
 
     FROM prices AS p 
-    LEFT JOIN get_median_price AS mp ON p.item_code = mp.item_code
+    LEFT JOIN get_median_price AS mp ON p.item_code = mp.item_code AND DATE_TRUNC('month', p.price_date) = mp.price_month
     LEFT JOIN items AS i ON p.item_code = i.item_code
 
 )
