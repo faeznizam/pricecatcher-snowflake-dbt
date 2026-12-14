@@ -1,0 +1,96 @@
+# PriceCatcher on Snowflake + dbt + Airflow
+
+A daily batch pipeline on Malaysia's open **PriceCatcher** data: daily grocery prices of about 800 items in about 3,900 shops, published by the government on [data.gov.my](https://data.gov.my) as monthly Parquet files. Python downloads and loads the files into Snowflake, dbt models them into a tested star schema, and Airflow runs it every day.
+
+**Scale:** 12.3 million price rows (May to 1 Dec 2026). The fact table builds in about 3 seconds on an X-Small warehouse.
+
+## Architecture
+
+```
+data.gov.my (monthly Parquet + 2 lookups)
+   │  ingest/download.py        last 2 months re-fetched, temp file + PAR1 check
+   ▼
+data/landing/ (laptop)
+   │  ingest/load.py  PUT       upload to internal stage @LANDING
+   ▼
+Snowflake RAW                   COPY INTO, + SOURCE_FILE / LOADED_AT lineage
+   │  dbt (staging = views)     rename, cast, tests
+   ▼
+dbt marts (tables)              dim_items, dim_premises, fact_prices
+   ▲
+Airflow DAG pricecatcher_daily: download >> load >> dbt_build (daily, 8 AM MYT)
+```
+
+## Stack
+
+Python 3.14 · DuckDB · Snowflake · dbt-core 1.12.7 + dbt-snowflake 1.12.5 · Apache Airflow 3.4.0 · Git
+
+## What I found in the data (profiled with DuckDB before building)
+
+| Check | Finding | Decision |
+| --- | --- | --- |
+| Grain (date + shop + item) | 0 duplicates | Used as the fact table's key, tested on every build |
+| Nulls, prices ≤ 0 | 0 | Still tested, so a future bad file is caught |
+| Missing days | 17, mostly public holidays, plus a 1–9 Oct gap at the source | Kept as published |
+| Outliers (> 10x or < 0.1x the item's median) | 572 rows (~0.005%), many ~100x (decimal slips) | Flagged with `is_outlier`, never deleted |
+| Item codes missing from the lookup | 14 codes, 192,891 rows (1.6%) | Kept as "Unknown item" (-1), original code kept, test warns |
+| Shop codes missing from the lookup | 0 | Strict test |
+
+## Design decisions
+
+- **Idempotent loads.** Each file is reloaded in one transaction: delete its rows by `SOURCE_FILE`, `COPY INTO ... FORCE = TRUE`, commit (rollback on error). Re-runs, retries and backfills never duplicate rows. Found the hard way: the first re-run doubled November, because `PUT OVERWRITE` makes Snowflake's load history treat the file as new.
+- **Lineage on every RAW row.** `SOURCE_FILE` and `LOADED_AT` show where each row came from and when.
+- **Reconciliation.** RAW row counts match the DuckDB profile exactly (12,283,885).
+- **Least privilege.** A `LOADER` role writes RAW only; a `TRANSFORMER` role (dbt) reads RAW and builds its own schemas. A service user logs in with a key pair, so there are no passwords. A resource monitor caps spend at 10 credits a month.
+- **Unknown member, not dropped rows.** Orphan prices point to item `-1` and keep `source_item_code`, so totals stay right and rows can be fixed when the lookup catches up.
+- **Test severity is a design choice.** The orphan relationship *warns* in staging (known source issue) but *errors* in the marts, where every row must join.
+- **Safe orchestration.** Airflow retries each task twice (5 min apart), times out hung tasks after 30 minutes, and writes a failure alert. A failed step stops the steps after it.
+
+## Results
+
+| What | Result |
+| --- | --- |
+| RAW.PRICES | 12,283,885 rows (8 files) · 797 items · 3,932 shops |
+| `dbt build` | PASS=28 WARN=1 ERROR=0 (6 models, 23 tests); the warning = the 192,891 orphan rows |
+| fact_prices | 12,283,885 rows in 2.9 s on X-Small |
+| Airflow daily run | download 6 s · load 50 s · dbt build 12 s · total about 1 min 12 s |
+| Failure test | forced failure → 3 tries, downstream tasks skipped, alert written |
+
+## Repo layout
+
+```
+ingest/       download.py, profile.py, load.py
+snowflake/    setup.sql (warehouse, roles, user, stage), raw_tables.sql, checks.sql
+pricecatcher_dbt/
+  models/staging/   sources.yml, stg_prices, stg_items, stg_premises, schema.yml
+  models/marts/     dim_items, dim_premises, fact_prices, schema.yml
+  tests/            assert_price_positive, assert_prices_unique_grain
+dags/         pricecatcher_dag.py
+```
+
+## How to run
+
+1. Run `snowflake/setup.sql`, then `snowflake/raw_tables.sql`, in Snowsight (Run All).
+2. Create `.env` (Snowflake account, user, key file, role, warehouse, database, schema) and `pricecatcher_dbt/profiles.yml`. Both are git-ignored, as is the private key.
+3. Install and run:
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m ingest.download      # get the files
+python -m ingest.profile       # optional: profile the data
+python -m ingest.load          # PUT + COPY into RAW
+cd pricecatcher_dbt && dbt build
+```
+
+4. Orchestrate: Airflow in its own venv, `AIRFLOW__CORE__DAGS_FOLDER` pointing at `dags/`, then `airflow standalone`.
+
+## What's next
+
+- Incremental `fact_prices` (MERGE on date + shop + item, last 2 months only)
+- Snowflake stream + task for a load audit table, and a dynamic table for a monthly summary
+- A Data Vault 2.0 layer (hubs, links, satellites, business vault)
+- CI: `dbt build` on every pull request
+- Cloud landing (Azure Blob / S3 external stage)
+
+Data: PriceCatcher by KPDN via data.gov.my, CC BY 4.0.
