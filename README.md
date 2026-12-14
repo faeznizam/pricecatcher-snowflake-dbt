@@ -48,6 +48,12 @@ Python 3.14 · DuckDB · Snowflake · dbt-core 1.12.7 + dbt-snowflake 1.12.5 · 
 
 ## Results
 
+Airflow DAG: download, then load, then dbt_build
+![Airflow DAG](docs/airflow_graph.png)
+
+Airflow daily runs, all green, about 1 minute each
+![Airflow daily runs](docs/airflow_runs.png)
+
 | What | Result |
 | --- | --- |
 | RAW.PRICES | 12,283,885 rows (8 files) · 797 items · 3,932 shops |
