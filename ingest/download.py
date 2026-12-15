@@ -115,26 +115,21 @@ def download_lookups(container):
 
 
 def download_prices(container, month_list):
-    """Download the last 2 months; for older months, only make sure Azure has them."""
+    """Download the last 2 months, plus any older month missing from Azure; skip the rest."""
     PRICE_FOLDER.mkdir(parents=True, exist_ok=True)
     recent_months = month_list[-RECENT_FILES:]
 
     for month in month_list:
         file_name = f"pricecatcher_{month}.parquet"
-        local_path = PRICE_FOLDER / file_name
         blob_name = f"prices/{file_name}"        # path inside the Azure container
 
-        is_closed_and_downloaded = local_path.exists() and month not in recent_months
-
-        if is_closed_and_downloaded:
-            # closed month: never changes again, no need to download
-            if exists_in_blob(container, blob_name):
-                print(f"{file_name}: closed month, already local and in Azure. skip")
-            else:
-                upload_to_blob(container, local_path, blob_name)   # backfill
+        # closed month already in Azure: it never changes again, no need to download
+        is_closed = month not in recent_months
+        if is_closed and exists_in_blob(container, blob_name):
+            print(f"{file_name}: closed month, already in Azure. skip")
             continue
 
-        # recent month, or a month we never downloaded
+        # recent month, or a closed month missing from Azure (backfill from the source)
         try:
             saved = download_file(f"{BASE_URL}/{file_name}", PRICE_FOLDER, file_name)
             print(f"downloaded: {saved}")
