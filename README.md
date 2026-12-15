@@ -1,19 +1,23 @@
 # PriceCatcher on Snowflake + dbt + Airflow
 
-A daily batch pipeline on Malaysia's open **PriceCatcher** data: daily grocery prices of about 800 items in about 3,900 shops, published by the government on [data.gov.my](https://data.gov.my) as monthly Parquet files. Python downloads and loads the files into Snowflake, dbt models them into a tested star schema, and Airflow runs it every day.
+A daily batch pipeline on Malaysia's open **PriceCatcher** data: daily grocery prices of about 800 items in about 3,900 shops, published by the government on [data.gov.my](https://data.gov.my) as monthly Parquet files. Python downloads the files and lands them in Azure Blob Storage, Snowflake loads them through an external stage, dbt models them into a tested star schema, and Airflow runs it every day.
 
-**Scale:** 12.8 million price rows (May to 13 Dec 2026), growing daily. The fact table is incremental: each daily run MERGEs only the last 2 months instead of rebuilding all 12.8M rows.
+**Scale:** 13.0 million price rows (May to mid-December 2026), growing daily. The fact table is incremental: each daily run MERGEs only the last 2 months instead of rebuilding all 12.8M rows.
 
 ## Architecture
 
 ```
 data.gov.my (monthly Parquet + 2 lookups)
-   │  ingest/download.py        last 2 months re-fetched, temp file + PAR1 check
+   │  ingest/download.py        last 2 months re-fetched, temp file + PAR1 check,
+   │                            then upload to Azure Blob (azure-identity + azure-storage-blob)
    ▼
-data/landing/ (laptop)
-   │  ingest/load.py  PUT       upload to internal stage @LANDING
+Azure Blob Storage              stpricecatcherfaez / container landing
+   │                            prices/*.parquet, lookups/*.parquet (Southeast Asia, ADLS Gen2)
    ▼
-Snowflake RAW                   COPY INTO, + SOURCE_FILE / LOADED_AT lineage
+Snowflake external stage        @AZURE_LANDING via storage integration (no keys in Snowflake)
+   │  ingest/load.py            COPY INTO, + SOURCE_FILE / LOADED_AT lineage
+   ▼
+Snowflake RAW
    │  dbt (staging = views)     rename, cast, tests
    ▼
 dbt marts                       dim_items, dim_premises (tables)
@@ -28,7 +32,7 @@ dbt lineage: 3 sources, 3 staging views, 2 dimensions, 1 fact
 
 ## Stack
 
-Python 3.14 · DuckDB · Snowflake · dbt-core 1.12.7 + dbt-snowflake 1.12.5 · Apache Airflow 3.4.0 · Git
+Python 3.14 · DuckDB · Azure Blob Storage (ADLS Gen2) · Snowflake · dbt-core 1.12.7 + dbt-snowflake 1.12.5 · Apache Airflow 3.4.0 · Git
 
 ## What I found in the data (profiled with DuckDB before building, data to 1 Dec 2026)
 
@@ -44,8 +48,9 @@ Python 3.14 · DuckDB · Snowflake · dbt-core 1.12.7 + dbt-snowflake 1.12.5 · 
 ## Design decisions
 
 - **Idempotent loads.** Each file is reloaded in one transaction: delete its rows by `SOURCE_FILE`, `COPY INTO ... FORCE = TRUE`, commit (rollback on error). Re-runs, retries and backfills never duplicate rows. Found the hard way: the first re-run doubled November, because `PUT OVERWRITE` makes Snowflake's load history treat the file as new.
+- **Cloud landing on Azure.** The downloader uploads each file to a private Blob container; Snowflake reads it through a storage integration and an external stage. Access is role-based, not key-based: Snowflake's Azure app gets *Storage Blob Data Reader* on the `landing` container only, and the pipeline writes with *Storage Blob Data Contributor* using `DefaultAzureCredential` (Azure CLI login locally, a service principal later). Files missing from Blob are backfilled automatically. Snowpipe was not used: the source rewrites the current month's file every day, and Snowpipe only appends.
 - **Lineage on every RAW row.** `SOURCE_FILE` and `LOADED_AT` show where each row came from and when.
-- **Reconciliation.** RAW row counts match the DuckDB profile exactly (12,283,885 on 1 Dec), and RAW matches `fact_prices` exactly (12,830,663 on 13 Dec), so no row is lost between layers.
+- **Reconciliation.** RAW row counts match the DuckDB profile exactly (12,283,885 on 1 Dec), and RAW matches `fact_prices` exactly (12,830,663 on 13 Dec; 13,023,869 on 15 Dec after the switch to Azure), so no row is lost between layers. Switching from the internal stage to Azure reloaded May to Nov with identical per-file counts.
 - **Least privilege.** A `LOADER` role writes RAW only; a `TRANSFORMER` role (dbt) reads RAW and builds its own schemas. A service user logs in with a key pair, so there are no passwords. A resource monitor caps spend at 10 credits a month.
 - **Unknown member, not dropped rows.** Orphan prices point to item `-1` and keep `source_item_code`, so totals stay right and rows can be fixed when the lookup catches up.
 - **Test severity is a design choice.** The orphan relationship *warns* in staging (known source issue) but *errors* in the marts, where every row must join.
@@ -63,6 +68,7 @@ Results as of 14 Dec 2026 (data from May to 13 Dec).
 | `dbt build` | 28 passed, 1 warning, 0 errors (6 models, 23 tests) in 5.9 s; the warning = 199,454 rows with unknown item codes |
 | fact_prices | 12,830,663 rows, equal to RAW; 599 outliers (monthly median, ≥ 5 shops); 337 rows across 36 items had too few shops to judge |
 | Full refresh vs incremental | `dbt build --select fact_prices`: 9.9 s full refresh vs 7.3 s incremental (model + 5 tests), identical rows and outliers |
+| Azure landing | 8 price files + 2 lookups in Blob; RAW reloaded from `@AZURE_LANDING`: 13,023,869 rows = fact_prices |
 | Airflow daily run | download 6 s · load 50 s · dbt build 12 s · about 1 min 10 s in total |
 | Failure test | forced failure: 3 tries, downstream tasks skipped, alert written |
 
@@ -87,7 +93,8 @@ RAW row counts per source file: the total, 12,830,663, equals fact_prices
 
 ```
 ingest/       download.py, profile.py, load.py
-snowflake/    setup.sql (warehouse, roles, user, stage), raw_tables.sql, checks.sql
+snowflake/    setup.sql (warehouse, roles, user, file format), raw_tables.sql,
+              azure_setup.sql (storage integration + external stage), checks.sql
 pricecatcher_dbt/
   models/staging/   sources.yml, stg_prices, stg_items, stg_premises, schema.yml
   models/marts/     dim_items, dim_premises, fact_prices, schema.yml
@@ -97,20 +104,21 @@ dags/         pricecatcher_dag.py
 
 ## How to run
 
-1. Run `snowflake/setup.sql`, then `snowflake/raw_tables.sql`, in Snowsight (Run All).
-2. Create `.env` (Snowflake account, user, key file, role, warehouse, database, schema) and `pricecatcher_dbt/profiles.yml`. Both are git-ignored, as is the private key.
-3. Install and run:
+1. Azure: a storage account with hierarchical namespace and a private container `landing`; give yourself *Storage Blob Data Contributor* on it and run `az login`.
+2. Run `snowflake/setup.sql`, `snowflake/raw_tables.sql`, then `snowflake/azure_setup.sql` in Snowsight (Run All). After the integration is created, open its consent URL and give the Snowflake app *Storage Blob Data Reader* on the container.
+3. Create `.env` (Snowflake account, user, key file, role, warehouse, database, schema, `AZURE_STORAGE_ACCOUNT_URL`, `AZURE_CONTAINER`) and `pricecatcher_dbt/profiles.yml`. Both are git-ignored, as is the private key.
+4. Install and run:
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m ingest.download      # get the files
+python -m ingest.download      # get the files and upload them to Azure Blob
 python -m ingest.profile       # optional: profile the data
-python -m ingest.load          # PUT + COPY into RAW
+python -m ingest.load          # COPY from @AZURE_LANDING into RAW
 cd pricecatcher_dbt && dbt build
 ```
 
-4. Orchestrate: Airflow in its own venv, `AIRFLOW__CORE__DAGS_FOLDER` pointing at `dags/`, then `airflow standalone`.
+5. Orchestrate: Airflow in its own venv, `AIRFLOW__CORE__DAGS_FOLDER` pointing at `dags/`, then `airflow standalone`.
 
 ## What's next
 
@@ -118,6 +126,7 @@ cd pricecatcher_dbt && dbt build
 - A Data Vault 2.0 layer (hubs, links, satellites, business vault)
 - CI: `dbt build` on every pull request
 - A scheduled weekly `--full-refresh` of `fact_prices` (MERGE never deletes)
-- Cloud landing (Azure Blob / S3 external stage)
+- Run the pipeline on GitHub Actions with a service principal (OIDC), so it no longer depends on a laptop
+- Load only the last 2 months plus any file missing from RAW, instead of reloading every file
 
 Data: PriceCatcher by KPDN via data.gov.my, CC BY 4.0.
