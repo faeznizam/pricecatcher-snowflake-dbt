@@ -1,4 +1,6 @@
-# PriceCatcher on Snowflake + dbt + Airflow
+# Malaysia Grocery Prices: Warehouse Pipeline
+
+**Azure Blob → Snowflake → dbt, orchestrated daily by Airflow** · sister project: [lakehouse version](https://github.com/faeznizam/malaysia-pricecatcher-lakehouse) (Spark + Delta)
 
 A daily batch pipeline on Malaysia's open **PriceCatcher** data: daily grocery prices of about 800 items in about 3,900 shops, published by the government on [data.gov.my](https://data.gov.my) as monthly Parquet files. Python downloads the files and lands them in Azure Blob Storage, Snowflake loads them through an external stage, dbt models them into a tested star schema, and Airflow runs it every day.
 
