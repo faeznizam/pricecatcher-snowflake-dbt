@@ -1,8 +1,8 @@
 # Malaysia Grocery Prices: Warehouse Pipeline
 
-**Azure Blob → Snowflake → dbt, orchestrated daily by Airflow** · sister project: [lakehouse version](https://github.com/faeznizam/malaysia-pricecatcher-lakehouse) (Spark + Delta)
+**Azure Blob → Snowflake → dbt, scheduled daily on GitHub Actions** · sister project: [lakehouse version](https://github.com/faeznizam/malaysia-pricecatcher-lakehouse) (Spark + Delta)
 
-A daily batch pipeline on Malaysia's open **PriceCatcher** data: daily grocery prices of about 800 items in about 3,900 shops, published by the government on [data.gov.my](https://data.gov.my) as monthly Parquet files. Python downloads the files and lands them in Azure Blob Storage, Snowflake loads them through an external stage, dbt models them into a tested star schema, and Airflow runs it every day.
+A daily batch pipeline on Malaysia's open **PriceCatcher** data: daily grocery prices of about 800 items in about 3,900 shops, published by the government on [data.gov.my](https://data.gov.my) as monthly Parquet files. Python downloads the files and lands them in Azure Blob Storage, Snowflake loads them through an external stage, dbt models them into a tested star schema, and GitHub Actions runs it every day in the cloud (Airflow DAG kept for local runs).
 
 **Scale:** 13.0 million price rows (May to mid-December 2026), growing daily. The fact table is incremental: each daily run MERGEs only the last 2 months instead of rebuilding all 12.8M rows.
 
@@ -26,7 +26,8 @@ Snowflake RAW
 dbt marts                       dim_items, dim_premises (tables)
                                 fact_prices (incremental MERGE, last 2 months)
    ▲
-Airflow DAG pricecatcher_daily: download >> load >> dbt_build (daily, 8 AM MYT)
+GitHub Actions daily_pipeline.yml: download >> load >> dbt build (daily, 8 AM MYT)
+(local alternative: Airflow DAG pricecatcher_daily)
 ```
 
 dbt lineage: 3 sources, 3 staging views, 2 dimensions, 1 fact
@@ -35,7 +36,7 @@ dbt lineage: 3 sources, 3 staging views, 2 dimensions, 1 fact
 
 ## Stack
 
-Python 3.14 · DuckDB · Azure Blob Storage (ADLS Gen2) · Snowflake · dbt-core 1.12.7 + dbt-snowflake 1.12.5 · Apache Airflow 3.4.0 · Git
+Python 3.14 · DuckDB · Azure Blob Storage (ADLS Gen2) · Snowflake · dbt-core 1.12.7 + dbt-snowflake 1.12.5 · GitHub Actions (OIDC to Azure) · Apache Airflow 3.4.0 · Git
 
 ## What I found in the data (profiled with DuckDB before building, data to 1 Dec 2026)
 
@@ -60,6 +61,8 @@ Python 3.14 · DuckDB · Azure Blob Storage (ADLS Gen2) · Snowflake · dbt-core
 - **Test severity is a design choice.** The orphan relationship *warns* in staging (known source issue) but *errors* in the marts, where every row must join.
 - **Incremental fact table.** `fact_prices` is a dbt incremental model. Each run reads only from the 1st of the month before the latest loaded date (the same 2-month window the downloader re-fetches, because the source rewrites the current month daily) and MERGEs on `price_date` + `premise_code` + `source_item_code`. The key uses the source item code, not the -1 unknown member, which would collide when one shop sells two unknown items on the same day. Verified: a full refresh and an incremental run give identical results (12,830,663 rows, 599 outliers). MERGE never deletes, so a periodic `--full-refresh` covers rows the source might remove.
 - **Outlier rule that works incrementally.** A price is flagged when it is over 10x or under 0.1x the item's median **for the same month**, and only when **at least 5 different shops** priced the item that month. A monthly baseline doesn't depend on when the history starts and handles real price moves; a closed month's median never changes, so incremental and full refresh always agree. Counting shops, not rows, matters: 20 rows from one shop are still one opinion.
+- **No laptop in the loop.** The pipeline runs daily on GitHub Actions. It logs in to Azure with **OIDC**: Entra ID trusts this repo's `main` branch (federated credential pinned to the repo and owner IDs), so no Azure password or key is stored anywhere. The Snowflake private key is a GitHub secret, written to a temp file for the run and deleted after. dbt uses a committed `ci/profiles.yml` that holds only `env_var()` placeholders. Because every runner starts empty, the downloader decides what to skip by asking Azure, not the local disk.
+- **Why GitHub Actions, not Airflow, for the schedule.** Airflow ran it first, but it depended on a laptop being on and a fresh `az login`. This is a short linear daily job, so a serverless scheduler is enough. Airflow (or a managed Airflow) is the better fit once there are many interdependent pipelines, backfills by date, or sensors.
 - **Safe orchestration.** Airflow retries each task twice (5 min apart), times out hung tasks after 30 minutes, and writes a failure alert. A failed step stops the steps after it.
 
 ## Results
@@ -74,6 +77,7 @@ Results as of 14 Dec 2026 (data from May to 13 Dec).
 | Full refresh vs incremental | `dbt build --select fact_prices`: 9.9 s full refresh vs 7.3 s incremental (model + 5 tests), identical rows and outliers |
 | Selective load | daily run: 6 closed months skipped, Nov + Dec reloaded (2.7M rows); backfill test restored a deleted month automatically |
 | Azure landing | 8 price files + 2 lookups in Blob; RAW reloaded from `@AZURE_LANDING`: 13,023,869 rows = fact_prices |
+| GitHub Actions run | first run green in 1 min 31 s: Azure OIDC login 6 s · download 13 s · load 17 s · dbt build 19 s (PASS=28, WARN=1) |
 | Airflow daily run | download 6 s · load 50 s · dbt build 12 s · about 1 min 10 s in total |
 | Failure test | forced failure: 3 tries, downstream tasks skipped, alert written |
 
@@ -104,7 +108,9 @@ pricecatcher_dbt/
   models/staging/   sources.yml, stg_prices, stg_items, stg_premises, schema.yml
   models/marts/     dim_items, dim_premises, fact_prices, schema.yml
   tests/            assert_price_positive, assert_prices_unique_grain
-dags/         pricecatcher_dag.py
+dags/         pricecatcher_dag.py (local alternative)
+ci/           profiles.yml (dbt profile from env vars, for GitHub Actions)
+.github/workflows/  daily_pipeline.yml
 ```
 
 ## How to run
@@ -123,7 +129,8 @@ python -m ingest.load          # COPY from @AZURE_LANDING into RAW (last 2 month
 cd pricecatcher_dbt && dbt build
 ```
 
-5. Orchestrate: Airflow in its own venv, `AIRFLOW__CORE__DAGS_FOLDER` pointing at `dags/`, then `airflow standalone`.
+5. Schedule on GitHub Actions: register an Entra ID app with a federated credential for this repo's `main` branch and give it *Storage Blob Data Contributor* on the container. Add repo secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `SNOWFLAKE_ACCOUNT`, `SNOWFLAKE_PRIVATE_KEY` and variables for the user, roles, warehouse, database, schemas and Azure URL/container. `daily_pipeline.yml` then runs daily, or on demand with **Run workflow**.
+6. Or orchestrate locally: Airflow in its own venv, `AIRFLOW__CORE__DAGS_FOLDER` pointing at `dags/`, then `airflow standalone`.
 
 ## What's next
 
@@ -131,6 +138,6 @@ cd pricecatcher_dbt && dbt build
 - A Data Vault 2.0 layer (hubs, links, satellites, business vault)
 - CI: `dbt build` on every pull request
 - A scheduled weekly `--full-refresh` of `fact_prices` (MERGE never deletes)
-- Run the pipeline on GitHub Actions with a service principal (OIDC), so it no longer depends on a laptop
+- A Snowflake ALERT as a dead-man's switch (email if no new rows arrive in 26 hours) and dbt source freshness
 
 Data: PriceCatcher by KPDN via data.gov.my, CC BY 4.0.
