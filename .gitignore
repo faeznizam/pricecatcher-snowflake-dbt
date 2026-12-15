@@ -20,6 +20,7 @@ __pycache__/
 
 # dbt profiles.yml
 profiles.yml
+!ci/profiles.yml
 
 # airflow failure log
 logs/
