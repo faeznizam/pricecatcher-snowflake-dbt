@@ -79,18 +79,14 @@ CREATE USER IF NOT EXISTS PRICECATCHER_V2_SVC
 GRANT ROLE PRICECATCHER_V2_LOADER TO USER PRICECATCHER_V2_SVC; -- give permission to user
 
 
--- 6. File format and stage
--- run as LOADER so the loader owns its own landing area
--- internal stage = Snowflake stores the files. External stage = points to S3/Azure Blob.
--- plan for later: swap to an external stage on Azure Blob
+-- 6. File format
+-- stage: external stage @AZURE_LANDING is created in azure_setup.sql
 USE ROLE PRICECATCHER_V2_LOADER;
 USE SCHEMA PRICECATCHER_V2.RAW;
 
 CREATE FILE FORMAT IF NOT EXISTS PARQUET_FORMAT
     TYPE = PARQUET; -- since our file in .parquet
 
-CREATE STAGE IF NOT EXISTS LANDING
-    FILE_FORMAT = PARQUET_FORMAT;
     
 -- 7. create role to transform data 
 /* dbt reads RAW and builds STAGING / MARTS. It can't write to RAW. */
