@@ -1,4 +1,4 @@
-# Daily PriceCatcher pipeline on GitHub Actions: download >> load >> dbt build
+# Daily PriceCatcher pipeline on GitHub Actions: download >> load >> freshness >> dbt build
 name: Daily pipeline
 
 on:
@@ -65,6 +65,10 @@ jobs:
 
       - name: Load (Azure -> Snowflake RAW)
         run: python -m ingest.load
+
+      - name: Source freshness (is the newest price day recent?)
+        working-directory: pricecatcher_dbt
+        run: dbt source freshness --profiles-dir ../ci
 
       - name: dbt build (staging + marts + tests)
         working-directory: pricecatcher_dbt

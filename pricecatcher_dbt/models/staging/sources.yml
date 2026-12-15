@@ -1,10 +1,35 @@
+# ---------------------------------------------------------------------------
+# sources.yml: the RAW tables dbt reads from (filled by ingest/load.py)
+#
+# What this file does:
+#   1. Names the RAW tables, so models use {{ source('raw', 'prices') }}
+#      instead of hard-coded table names (and dbt draws them in the lineage graph).
+#   2. Checks the data is still arriving: `dbt source freshness`.
+#
+# Freshness rule (prices only):
+#   - measured on DATE = the newest price day in the data, not LOADED_AT,
+#     because we reload Nov + Dec every day, so LOADED_AT always looks fresh
+#     even if data.gov.my stopped publishing.
+#   - normal lag is 1-2 days (the source publishes yesterday's prices).
+#   - WARN  after 3 days: late, check when convenient (e.g. public holiday).
+#   - ERROR after 7 days: source or pipeline is broken; the daily run stops.
+# ---------------------------------------------------------------------------
 version: 2
 
 sources:
- - name: raw
-   database: PRICECATCHER_V2
-   schema: RAW
-   tables:
-     - name: prices
-     - name: lookup_item
-     - name: lookup_premise  
+  - name: raw
+    database: PRICECATCHER_V2
+    schema: RAW
+
+    tables:
+      # daily prices: one row per date + shop + item
+      - name: prices
+        config:
+          loaded_at_field: "date::timestamp"            # freshness needs a timestamp, DATE is a date
+          freshness:
+            warn_after:  {count: 3, period: day}
+            error_after: {count: 7, period: day}
+
+      # reference data: rarely changes, so no freshness rule
+      - name: lookup_item                              # item names, units, groups
+      - name: lookup_premise                           # shop names, type, state, district
