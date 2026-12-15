@@ -26,3 +26,9 @@ profiles.yml
 logs/
 
 *:Zone.Identifier
+
+# company laptop DLP tags (Windows alternate data streams)
+*:sec.endpointdlp
+
+# dbt anonymous user id
+.user.yml
