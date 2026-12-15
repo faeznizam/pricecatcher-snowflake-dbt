@@ -3,3 +3,6 @@ python-dotenv==1.2.4
 snowflake-connector-python==5.2.0
 dbt-core==1.12.7
 dbt-snowflake==1.12.5
+azure-core==1.41.0
+azure-identity==1.27.1
+azure-storage-blob==12.31.1
