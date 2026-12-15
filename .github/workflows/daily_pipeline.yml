@@ -1,0 +1,75 @@
+# Daily PriceCatcher pipeline on GitHub Actions: download >> load >> dbt build
+name: Daily pipeline
+
+on:
+  schedule:
+    - cron: "0 0 * * *"        # 00:00 UTC = 8 AM MYT, every day
+  workflow_dispatch:            # adds a "Run workflow" button for manual runs
+
+permissions:
+  id-token: write               # let GitHub create the OIDC token that Azure trusts
+  contents: read                # read the repo code, nothing more
+
+concurrency:
+  group: daily-pipeline         # never run two pipelines at the same time
+  cancel-in-progress: false
+
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30         # kill a hung run (same idea as Airflow's execution_timeout)
+
+    # the same settings as .env, but from GitHub secrets (hidden) and variables (plain)
+    env:
+      AZURE_STORAGE_ACCOUNT_URL: ${{ vars.AZURE_STORAGE_ACCOUNT_URL }}
+      AZURE_CONTAINER: ${{ vars.AZURE_CONTAINER }}
+      SNOWFLAKE_ACCOUNT: ${{ secrets.SNOWFLAKE_ACCOUNT }}
+      SNOWFLAKE_USER: ${{ vars.SNOWFLAKE_USER }}
+      SNOWFLAKE_ROLE: ${{ vars.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_WAREHOUSE: ${{ vars.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_DATABASE: ${{ vars.SNOWFLAKE_DATABASE }}
+      SNOWFLAKE_SCHEMA: ${{ vars.SNOWFLAKE_SCHEMA }}
+      SNOWFLAKE_PRIVATE_KEY_FILE: /tmp/snowflake_key.p8    # full path, outside the repo folder
+      DBT_ROLE: ${{ vars.DBT_ROLE }}
+      DBT_SCHEMA: ${{ vars.DBT_SCHEMA }}
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip                # reuse downloaded packages between runs
+
+      - name: Install requirements
+        run: pip install -r requirements.txt
+
+      - name: Log in to Azure (OIDC, no password)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          allow-no-subscriptions: true    # our identity only has a container role, no subscription role
+
+      - name: Write the Snowflake private key to a file
+        env:
+          KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+        run: |
+          printf '%s\n' "$KEY" > "$SNOWFLAKE_PRIVATE_KEY_FILE"
+          chmod 600 "$SNOWFLAKE_PRIVATE_KEY_FILE"     # only this user can read it
+
+      - name: Download (data.gov.my -> Azure Blob)
+        run: python -m ingest.download
+
+      - name: Load (Azure -> Snowflake RAW)
+        run: python -m ingest.load
+
+      - name: dbt build (staging + marts + tests)
+        working-directory: pricecatcher_dbt
+        run: dbt build --profiles-dir ../ci
+
+      - name: Remove the key file
+        if: always()                # run even if an earlier step failed
+        run: rm -f "$SNOWFLAKE_PRIVATE_KEY_FILE"
