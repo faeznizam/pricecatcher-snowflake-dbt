@@ -17,7 +17,8 @@ Azure Blob Storage              stpricecatcherfaez / container landing
    │                            prices/*.parquet, lookups/*.parquet (Southeast Asia, ADLS Gen2)
    ▼
 Snowflake external stage        @AZURE_LANDING via storage integration (no keys in Snowflake)
-   │  ingest/load.py            COPY INTO, + SOURCE_FILE / LOADED_AT lineage
+   │  ingest/load.py            COPY INTO last 2 months + any file missing from RAW,
+   │                            + SOURCE_FILE / LOADED_AT lineage
    ▼
 Snowflake RAW
    │  dbt (staging = views)     rename, cast, tests
@@ -51,6 +52,7 @@ Python 3.14 · DuckDB · Azure Blob Storage (ADLS Gen2) · Snowflake · dbt-core
 
 - **Idempotent loads.** Each file is reloaded in one transaction: delete its rows by `SOURCE_FILE`, `COPY INTO ... FORCE = TRUE`, commit (rollback on error). Re-runs, retries and backfills never duplicate rows. Found the hard way: the first re-run doubled November, because `PUT OVERWRITE` makes Snowflake's load history treat the file as new.
 - **Cloud landing on Azure.** The downloader uploads each file to a private Blob container; Snowflake reads it through a storage integration and an external stage. Access is role-based, not key-based: Snowflake's Azure app gets *Storage Blob Data Reader* on the `landing` container only, and the pipeline writes with *Storage Blob Data Contributor* using `DefaultAzureCredential` (Azure CLI login locally, a service principal later). Files missing from Blob are backfilled automatically. Snowpipe was not used: the source rewrites the current month's file every day, and Snowpipe only appends.
+- **Load only what can change.** The loader compares two lists: the files that exist in Azure (`LIST @AZURE_LANDING/prices/`) and the files already in RAW (`SELECT DISTINCT SOURCE_FILE`). It reloads a file only if it is one of the last 2 months (the source still rewrites them) or missing from RAW; closed months are skipped. A daily run moves about 2.7M rows instead of 13M, and a lost month heals itself: after deleting September's rows on purpose, the next run reloaded it (1,742,320 rows) and skipped the other closed months.
 - **Lineage on every RAW row.** `SOURCE_FILE` and `LOADED_AT` show where each row came from and when.
 - **Reconciliation.** RAW row counts match the DuckDB profile exactly (12,283,885 on 1 Dec), and RAW matches `fact_prices` exactly (12,830,663 on 13 Dec; 13,023,869 on 15 Dec after the switch to Azure), so no row is lost between layers. Switching from the internal stage to Azure reloaded May to Nov with identical per-file counts.
 - **Least privilege.** A `LOADER` role writes RAW only; a `TRANSFORMER` role (dbt) reads RAW and builds its own schemas. A service user logs in with a key pair, so there are no passwords. A resource monitor caps spend at 10 credits a month.
@@ -70,6 +72,7 @@ Results as of 14 Dec 2026 (data from May to 13 Dec).
 | `dbt build` | 28 passed, 1 warning, 0 errors (6 models, 23 tests) in 5.9 s; the warning = 199,454 rows with unknown item codes |
 | fact_prices | 12,830,663 rows, equal to RAW; 599 outliers (monthly median, ≥ 5 shops); 337 rows across 36 items had too few shops to judge |
 | Full refresh vs incremental | `dbt build --select fact_prices`: 9.9 s full refresh vs 7.3 s incremental (model + 5 tests), identical rows and outliers |
+| Selective load | daily run: 6 closed months skipped, Nov + Dec reloaded (2.7M rows); backfill test restored a deleted month automatically |
 | Azure landing | 8 price files + 2 lookups in Blob; RAW reloaded from `@AZURE_LANDING`: 13,023,869 rows = fact_prices |
 | Airflow daily run | download 6 s · load 50 s · dbt build 12 s · about 1 min 10 s in total |
 | Failure test | forced failure: 3 tries, downstream tasks skipped, alert written |
@@ -116,7 +119,7 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 python -m ingest.download      # get the files and upload them to Azure Blob
 python -m ingest.profile       # optional: profile the data
-python -m ingest.load          # COPY from @AZURE_LANDING into RAW
+python -m ingest.load          # COPY from @AZURE_LANDING into RAW (last 2 months + missing files)
 cd pricecatcher_dbt && dbt build
 ```
 
@@ -129,6 +132,5 @@ cd pricecatcher_dbt && dbt build
 - CI: `dbt build` on every pull request
 - A scheduled weekly `--full-refresh` of `fact_prices` (MERGE never deletes)
 - Run the pipeline on GitHub Actions with a service principal (OIDC), so it no longer depends on a laptop
-- Load only the last 2 months plus any file missing from RAW, instead of reloading every file
 
 Data: PriceCatcher by KPDN via data.gov.my, CC BY 4.0.
